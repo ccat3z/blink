@@ -44,6 +44,30 @@ they win over the pbxproj (which hardcodes Blink's team `A2H2CL32AG`) and over
 `developer_setup.xcconfig` (gitignored, copied from `template_setup.xcconfig`).
 Group, iCloud and keychain ids all equal `BUNDLE_ID`.
 
+Any justfile variable can be overridden for one invocation:
+`just NAME=value recipe` (options such as `--dry-run` go before the overrides).
+The override applies to the whole invocation, dependencies included.
+
+`just STAGING=1 ios ota` builds a staging variant that installs next to the
+production app instead of replacing it: bundle id `xyz.ccat3z.blink-st`, name
+`Blink ST`, OTA project `blink-st` (page
+`https://ota-ios.ccat3z.xyz/blink-st/`). The `.app` bundle stays `Blink.app`;
+only `APP_DISPLAY_NAME` changes.
+
+### Distribution
+
+The `custom` branch ships only through development-signed OTA (above); there
+is no App Store or TestFlight track. Two variants are published side by side
+and install as separate apps on the phone:
+
+| Variant | Command | Bundle id | OTA page | Role |
+|---|---|---|---|---|
+| staging | `just STAGING=1 ios ota` | `xyz.ccat3z.blink-st` | `…/blink-st/` | daily development; every change lands here first |
+| stable | `just ios ota` | `xyz.ccat3z.blink` | `…/blink/` | the stable build; publish only after the change is accepted on staging |
+
+So the default loop for a change is `just STAGING=1 ios ota`; run the plain
+`just ios ota` only when promoting to stable.
+
 ### Entitlements
 
 This fork drops `com.apple.developer.web-browser` and

@@ -1,18 +1,28 @@
 set quiet
 set shell := ["bash", "-c"]
 
+# Staging build: `just STAGING=1 ios ota`. Adds the -st suffix to the ids and
+# the name, so it installs next to the production app instead of replacing it,
+# and publishes under its own project. The override applies to the whole
+# invocation, dependencies included.
+STAGING := "0"
+ST := if STAGING == "1" { "-st" } else { "" }
+
 # Passed on the xcodebuild command line: it wins over the pbxproj, which
 # hardcodes Blink's team, and over developer_setup.xcconfig, which carries
 # their bundle ids. App Group, iCloud and keychain ids derive from BUNDLE_ID,
 # so nothing is shared with the team's other apps.
 TEAM_ID := "T7X5KDKXY2"
-BUNDLE_ID := "xyz.ccat3z.blink"
-APP_NAME := "Blink"
+BUNDLE_ID := "xyz.ccat3z.blink" + ST
+# Name under the app icon (APP_DISPLAY_NAME), and the IPA file name and OTA
+# title. The .app bundle inside the archive stays Blink.app: PRODUCT_NAME
+# follows the target, not APP_DISPLAY_NAME.
+APP_NAME := "Blink" + if STAGING == "1" { " ST" } else { "" }
 
 # Team OTA server (ios-ota-srv, nebula only). The phone installs from
 # https://ota-ios.ccat3z.xyz/<project>/ in Safari.
 OTA_URL := "https://ota-ios.ccat3z.xyz"
-OTA_PROJECT := "blink"
+OTA_PROJECT := "blink" + ST
 
 # get_resources.sh is not idempotent (unzip prompts on existing files) and
 # unpacks straight into Resources/vim/, hence the guard.
@@ -49,12 +59,12 @@ ios: deps
 # The IPA is development-signed, so any device in the profile installs it
 # over the air from an HTTPS server. Hosting it depends on the machine, so
 # that step lives outside the repo.
-# Development-signed IPA from the archive -> build/ota/Blink.ipa
+# Development-signed IPA from the archive -> build/ota/<APP_NAME>.ipa
 [group('build')]
 ipa ARCHIVE="build/Blink.xcarchive":
     #!/usr/bin/env bash
     set -euo pipefail
-    app="{{ARCHIVE}}/Products/Applications/{{APP_NAME}}.app"
+    app="{{ARCHIVE}}/Products/Applications/Blink.app"
     if [ ! -d "$app" ]; then
         echo "ipa: no $app, run just ios first" >&2
         exit 1
@@ -62,7 +72,7 @@ ipa ARCHIVE="build/Blink.xcarchive":
     rm -rf build/ota
     mkdir -p build/ota/Payload
     cp -R "$app" build/ota/Payload/
-    (cd build/ota && zip -qry {{APP_NAME}}.ipa Payload && rm -rf Payload)
+    (cd build/ota && zip -qry "{{APP_NAME}}.ipa" Payload && rm -rf Payload)
     echo "build/ota/{{APP_NAME}}.ipa"
 
 # Uploads the IPA; the server reads bundle id and version from it, builds
@@ -70,7 +80,7 @@ ipa ARCHIVE="build/Blink.xcarchive":
 # The @ is required, or curl sends the path as the file's content. The zip
 # is not reproducible (directory timestamps), so every run publishes a new
 # build even when the archive did not change; run it once per just ios.
-# Publishes build/ota/Blink.ipa -> ota-ios.ccat3z.xyz/blink/
+# Publishes build/ota/<APP_NAME>.ipa -> ota-ios.ccat3z.xyz/<OTA_PROJECT>/
 [group('build')]
 ota: ipa
     curl -sS -F "ipa=@build/ota/{{APP_NAME}}.ipa" -F "title={{APP_NAME}}" \
