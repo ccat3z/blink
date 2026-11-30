@@ -48,9 +48,21 @@ selection mode is ever wanted again.
 ## Keyboard dismiss hold
 
 `KBDismissHold` (`SpaceController+KBDismissHold.swift`) keeps a dismissed
-software keyboard down when the window leaves and returns to the front. It is
-released by an explicit focus request: the two-finger tap, a command, a
-dismissed sheet. There is no tap-to-focus release anymore.
+keyboard down when the window leaves and returns to the front: backgrounding
+the app and coming back, Control Center, the app switcher, another window. The
+keyboard counts as down when the input is not first responder on the way out
+(`SpaceController._inputHasFocus`); it is released by an explicit focus
+request: the two-finger tap, a command, a dismissed sheet. There is no
+tap-to-focus release anymore.
+
+The same state travels in the scene's `UIState` (`keyboardDown`), so when iOS
+reclaims the app in the background and cold-restores the scene, the keyboard
+stays down as well. It is recorded as unknown while a sheet or the lock screen
+is up, since those resign the input without the user dismissing anything.
+
+`KBTracker.isHardwareKB` is a dead flag: its only writer
+(`detectHardwareKBWithSoftwareKBHeight`) has no callers, so it stays at its
+initial `true`. Nothing that matters should depend on it.
 
 ## Switching terminals keeps the keyboard state
 

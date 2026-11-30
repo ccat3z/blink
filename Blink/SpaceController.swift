@@ -45,6 +45,9 @@ class SpaceController: UIViewController {
   struct UIState: UserActivityCodable {
     var machineID: UUID? = nil
     var bgColor: CodableColor? = nil
+    // Set when the scene was snapshotted with the keyboard down, so a cold
+    // restore after iOS reclaims the app keeps it down like a warm return does.
+    var keyboardDown: Bool? = nil
 
     static var activityType: String { "space.ctrl.ui.state.v18.7.0.2029" }
   }
@@ -498,10 +501,12 @@ Please go to your subscriptions and cancel one of them!
     currentTerm()?.activateInput()
   }
 
-  /// The keyboard input has focus: the software keyboard is up, or a hardware
-  /// keyboard is typing. Read it while the input's view is still in the window.
-  private var _inputHasFocus: Bool {
-    KBTracker.shared.input?.isRealFirstResponder == true
+  /// This window's terminal has the keyboard input focused: the software
+  /// keyboard is up, or a hardware keyboard is typing. Read it while the input's
+  /// view is still in the window.
+  var _inputHasFocus: Bool {
+    let input = KBTracker.shared.input
+    return input?.window === view.window && input?.isRealFirstResponder == true
   }
 
   /// Switching terminals hands the keyboard input to the one coming on screen
@@ -581,11 +586,23 @@ extension SpaceController: UIStateRestorable {
     if let bgColor = UIColor(codableColor: state.bgColor) {
       view.backgroundColor = bgColor
     }
+    if state.keyboardDown == true {
+      _kbDismissHold.windowLeft(keyboardDown: true)
+    }
   }
 
   func dumpUIState() -> UIState {
+    // A sheet or the lock screen has the input resigned or off-screen without
+    // the user dismissing anything: unknown, so a restore raises the keyboard.
+    let keyboardDown: Bool?
+    if view.window == nil || presentedViewController != nil || _snippetsVC != nil {
+      keyboardDown = nil
+    } else {
+      keyboardDown = !_inputHasFocus
+    }
     return UIState(machineID: machine.id,
-            bgColor: CodableColor(uiColor: view.backgroundColor)
+            bgColor: CodableColor(uiColor: view.backgroundColor),
+            keyboardDown: keyboardDown
     )
   }
 

@@ -32,12 +32,12 @@
 import UIKit
 
 extension SpaceController {
-  // Keeps a dismissed software keyboard down until an explicit focus request
-  // (two-finger tap, command, dismissed sheet) arrives.
+  // Keeps a dismissed keyboard down until an explicit focus request (two-finger
+  // tap, command, dismissed sheet) arrives.
   struct KBDismissHold {
     private enum State {
       case off
-      // The window went to the back with the software keyboard down.
+      // The window went to the back with the keyboard down.
       case armed
       // The window is in front again, still with the keyboard down.
       case holding
@@ -45,8 +45,8 @@ extension SpaceController {
 
     private var _state = State.off
 
-    mutating func windowLeft(softwareKBDown: Bool) {
-      _state = softwareKBDown ? .armed : .off
+    mutating func windowLeft(keyboardDown: Bool) {
+      _state = keyboardDown ? .armed : .off
     }
 
     mutating func release() {
@@ -88,9 +88,11 @@ extension SpaceController {
     _recordKBStateOnLeave()
   }
 
+  // The keyboard is down exactly when the input is not first responder. This
+  // used to be gated on `!KBTracker.isHardwareKB`, a flag nothing ever sets
+  // (its only writer has no callers), so the hold never armed and coming back
+  // to the app raised a dismissed keyboard every time.
   private func _recordKBStateOnLeave() {
-    let input = KBTracker.shared.input
-    let kbUp = input?.window === view.window && input?.isRealFirstResponder == true
-    _kbDismissHold.windowLeft(softwareKBDown: !KBTracker.shared.isHardwareKB && !kbUp)
+    _kbDismissHold.windowLeft(keyboardDown: !_inputHasFocus)
   }
 }
