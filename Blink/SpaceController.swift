@@ -391,10 +391,13 @@ Please go to your subscriptions and cancel one of them!
     focusOnShell(.activation)
   }
 
+  /// `focused` is the keyboard state to carry onto the new terminal; nil reads
+  /// it from the input once the new terminal is on screen.
   func _createTerminal(
     userActivity: NSUserActivity?,
     animated: Bool,
     sessionPayload: TermSessionPayload,
+    focused: Bool? = nil,
     completion: ((Bool) -> Void)? = nil)
   {
     let term = TermController(sceneRole: sceneRole, sessionPayload: sessionPayload)
@@ -413,7 +416,7 @@ Please go to your subscriptions and cancel one of them!
     _viewportsController.setViewControllers([term], direction: .forward, animated: animated) { (didComplete) in
       self._displayHUD()
       self._refreshChromeForCurrentTerm()
-      self._attachInputToCurrentTerm()
+      self._handoffInputToCurrentTerm(focused: focused ?? self._inputHasFocus)
       completion?(didComplete)
     }
   }
@@ -430,13 +433,16 @@ Please go to your subscriptions and cancel one of them!
   }
 
   func _closeCurrentTerm() {
+    // Read before the session stops: the closing terminal's view goes away
+    // with the keyboard, and the terminal that replaces it should keep it.
+    let focused = _inputHasFocus
     if let key = machine.currentSessionKey {
       machine.stopSession(for: key)
     }
-    _popCurrentTerm()
+    _popCurrentTerm(focused: focused)
   }
 
-  private func _popCurrentTerm(attachInput: Bool = true) {
+  private func _popCurrentTerm(attachInput: Bool = true, focused: Bool = true) {
     guard
       let currentKey = machine.currentSessionKey,
       let idx = machine.index(ofSession: currentKey)
@@ -447,7 +453,7 @@ Please go to your subscriptions and cancel one of them!
     machine.removeSession(for: currentKey)
     machine.removeSlot(at: idx)
     if machine.isEmpty {
-      _newShellAction(animated: false)
+      _newShellAction(animated: false, focused: focused)
       return
     }
 
@@ -473,7 +479,7 @@ Please go to your subscriptions and cancel one of them!
       self._displayHUD()
       self._refreshChromeForCurrentTerm()
       if attachInput {
-        self._attachInputToCurrentTerm()
+        self._handoffInputToCurrentTerm(focused: focused)
       }
       self._spaceControllerAnimating = false
     }
@@ -483,16 +489,30 @@ Please go to your subscriptions and cancel one of them!
     guard _kbDismissHold.admits(request) else {
       return
     }
-    _attachInputToCurrentTerm()
-  }
 
-  private func _attachInputToCurrentTerm() {
     // Check capability flag instead of mode directly
     guard canTerminalBecomeFirstResponder else {
       return
     }
     _kbDismissHold.release()
     currentTerm()?.activateInput()
+  }
+
+  /// The keyboard input has focus: the software keyboard is up, or a hardware
+  /// keyboard is typing. Read it while the input's view is still in the window.
+  private var _inputHasFocus: Bool {
+    KBTracker.shared.input?.isRealFirstResponder == true
+  }
+
+  /// Switching terminals hands the keyboard input to the one coming on screen
+  /// and leaves the keyboard where it was: up stays up, down stays down. Only
+  /// an explicit focus (`focusOnShell`) brings it up.
+  private func _handoffInputToCurrentTerm(focused: Bool) {
+    // Check capability flag instead of mode directly
+    guard canTerminalBecomeFirstResponder else {
+      return
+    }
+    currentTerm()?.activateInput(focused: focused)
   }
   
   var currentDevice: TermDevice? {
@@ -602,7 +622,7 @@ extension SpaceController: UIPageViewControllerDelegate {
     machine.currentSessionKey = termController.meta.key
     _displayHUD()
     _refreshChromeForCurrentTerm()
-    _attachInputToCurrentTerm()
+    _handoffInputToCurrentTerm(focused: _inputHasFocus)
 
   }
 }
@@ -817,14 +837,14 @@ extension SpaceController {
     currentTerm()?.scaleWithPich(pinch)
   }
   
-  private func _newShellAction(command: String = "", successURL: URL? = nil, animated: Bool = true) {
+  private func _newShellAction(command: String = "", successURL: URL? = nil, animated: Bool = true, focused: Bool? = nil) {
     let params = MCPParams()
     if !command.isEmpty {
       params.initialCommand = command
       params.initialCommandSuccessURL = successURL
     }
     let payload = MCPSessionPayload(params: params)
-    _createTerminal(userActivity: nil, animated: animated, sessionPayload: payload)
+    _createTerminal(userActivity: nil, animated: animated, sessionPayload: payload, focused: focused)
   }
 
   @objc func newShellAction() {
@@ -1212,7 +1232,7 @@ extension SpaceController {
       self.machine.currentSessionKey = term.meta.key
       self._displayHUD()
       self._refreshChromeForCurrentTerm()
-      self._attachInputToCurrentTerm()
+      self._handoffInputToCurrentTerm(focused: self._inputHasFocus)
       self._spaceControllerAnimating = false
     }
   }

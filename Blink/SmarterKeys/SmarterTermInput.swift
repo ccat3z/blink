@@ -157,9 +157,11 @@ import Combine
     return item
   }
   
-  // Set by dismissKeyboard(). WebKit refocuses the hidden input element on a
-  // tap (_singleTapRecognized -> becomeFirstResponder), which would bring the
-  // keyboard back; only an explicit focus (TermController.activateInput) clears it.
+  // Set by dismissKeyboard(), and by a terminal switch that kept the keyboard
+  // down (TermController.activateInput(focused: false)). WebKit refocuses the
+  // hidden input element on a tap (_singleTapRecognized -> becomeFirstResponder),
+  // which would bring the keyboard back; only an explicit focus
+  // (TermController.activateInput(focused: true)) clears it.
   var keyboardDismissed = false
 
   override func becomeFirstResponder() -> Bool {

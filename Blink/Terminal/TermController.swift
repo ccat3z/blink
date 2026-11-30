@@ -495,22 +495,26 @@ extension TermController: TermDeviceDelegate {
     }
   }
 
-  func activateInput() {
+  /// Attaches the keyboard input to this terminal. `focused` says whether the
+  /// keyboard comes with it: an explicit focus request passes true and lifts
+  /// the tap block a dismissal left behind; a terminal switch passes the state
+  /// the keyboard had, so a dismissed keyboard stays dismissed on the terminal
+  /// that comes on screen, WebKit's tap refocus included.
+  func activateInput(focused: Bool = true) {
     // Don't activate input if blocked (e.g., during Snips Input Mode)
     guard !shouldBlockFirstResponder else {
       return
     }
 
-    // An explicit focus lifts the tap block a keyboard dismissal left behind.
-    _termDevice.view?.webView.keyboardDismissed = false
+    _termDevice.view?.webView.keyboardDismissed = !focused
 
     KBTracker.shared.input?.reset()
 
     if !isAttached {
-      _attachInput()
+      _attachInput(focused: focused)
     }
 
-    if isReady {
+    if focused && isReady {
       _becomeFirstResponder()
     }
     // If not ready, wait for isReady call to trigger _becomeFirstResponder()
@@ -530,17 +534,19 @@ extension TermController: TermDeviceDelegate {
     KBTracker.shared.attach(input: nil)
   }
   
-  private func _attachInput() {
+  private func _attachInput(focused: Bool) {
     guard let deviceView = _termDevice.view else { return }
-    
+
     let input = KBTracker.shared.input
-    
+
     if deviceView.browserView != nil {
       KBTracker.shared.attach(input: deviceView.browserView)
       _termDevice.attachInput(deviceView.browserView)
-      _ = deviceView.browserView.becomeFirstResponder()
-      if input != KBTracker.shared.input {
-        _ = input?.resignFirstResponder()
+      if focused {
+        _ = deviceView.browserView.becomeFirstResponder()
+        if input != KBTracker.shared.input {
+          _ = input?.resignFirstResponder()
+        }
       }
       return
     }
@@ -548,7 +554,7 @@ extension TermController: TermDeviceDelegate {
     KBTracker.shared.attach(input: deviceView.webView)
     _termDevice.attachInput(deviceView.webView)
   }
-  
+
   private func _becomeFirstResponder() {
     guard let deviceView = _termDevice.view else { return }
 
@@ -557,9 +563,14 @@ extension TermController: TermDeviceDelegate {
 
     if !isAttached && !isReady{ return }
 
+    // The input refuses while a dismissal stands (SmarterTermInput.becomeFirstResponder).
+    // Return before focus() so the terminal is not marked focused without the keyboard;
+    // deviceIsReady and viewIsReadyAgain land here after a switch kept the keyboard down.
+    guard let webView = deviceView.webView, !webView.keyboardDismissed else { return }
+
     _termDevice.focus()
 
-    _ = deviceView.webView.becomeFirstResponder()
+    _ = webView.becomeFirstResponder()
   }
     
   public func deviceSizeChanged() {

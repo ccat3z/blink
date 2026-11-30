@@ -51,3 +51,20 @@ selection mode is ever wanted again.
 software keyboard down when the window leaves and returns to the front. It is
 released by an explicit focus request: the two-finger tap, a command, a
 dismissed sheet. There is no tap-to-focus release anymore.
+
+## Switching terminals keeps the keyboard state
+
+Swiping between shells, the `tab*` commands, closing a shell and creating a
+new one all go through `SpaceController._handoffInputToCurrentTerm`, which
+attaches the keyboard input to the terminal coming on screen and reads whether
+the input had focus *before* the handoff (`isRealFirstResponder`, so a hardware
+keyboard counts as focused). Focused stays focused, keyboard up; unfocused
+stays unfocused, keyboard down. Only `focusOnShell` (two-finger tap, command,
+dismissed sheet, window activation) brings the keyboard up.
+
+`TermController.activateInput(focused: false)` also sets `keyboardDismissed`
+on the new terminal, so a tap cannot undo it, and `_becomeFirstResponder`
+refuses while that flag stands. That covers the deferred paths too: a
+cold-restored shell becomes first responder from `deviceIsReady` only when the
+focus was requested. When a shell closes, the focus is read before the session
+stops, because the closing terminal's view takes the keyboard with it.
