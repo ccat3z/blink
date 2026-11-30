@@ -24,6 +24,9 @@ KEYCHAIN_ID1 = sh.blink
 //KEYCHAIN_ID2 = Com.CarlosCabanero.BlinkShell
 // if you want to build without keychain, please remove the section in xCode
 
+// APP_DISPLAY_NAME is the name under the app icon
+APP_DISPLAY_NAME = Blink
+
 
 // BLINK_PUBLISHING_OPTION_DEVELOPER
 // BLINK_PUBLISHING_OPTION_TESTFLIGHT
