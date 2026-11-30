@@ -88,6 +88,7 @@ fileprivate struct TermCell: Equatable {
  Gestures:
 
  - 1 finger tap - reports click
+ - 2 finger tap - toggles the keyboard
  - 2 finger pan - reports mouse wheel
  - 3 pinch - zoom
  */
@@ -118,7 +119,12 @@ fileprivate struct TermCell: Equatable {
   private var _mouseHoverMode: Bool = false
   private var _lastHoverCell: TermCell? = nil
   private var _isPrimaryScreen: Bool = true
-  private(set) var lastTapBeganAt: TimeInterval = 0
+
+  // The terminal that owns the keyboard input. Unlike `focused` this holds
+  // while the software keyboard is dismissed by a two-finger tap.
+  private var _ownsInput: Bool {
+    KBTracker.shared.input === _wkWebView
+  }
 
   @objc var focused: Bool = false {
     didSet {
@@ -221,19 +227,14 @@ fileprivate struct TermCell: Equatable {
     _scrollView.alwaysBounceVertical = false
     _scrollView.alwaysBounceHorizontal = false
     _scrollView.isDirectionalLockEnabled = true
-    // iPad have dismiss button on keyboard
-    if UIDevice.current.userInterfaceIdiom != .pad {
-      _scrollView.keyboardDismissMode = .interactive
-    }
     _scrollView.delaysContentTouches = false
     _scrollView.delegate = self
-    
-    
+
+
     _termScrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     _termScrollView.alwaysBounceVertical = false
     _termScrollView.alwaysBounceHorizontal = false
     _termScrollView.isDirectionalLockEnabled = true
-    _termScrollView.keyboardDismissMode = _scrollView.keyboardDismissMode
     _termScrollView.delaysContentTouches = false
     _termScrollView.delegate = self
     _termScrollView.showsVerticalScrollIndicator = false
@@ -396,39 +397,33 @@ fileprivate struct TermCell: Equatable {
     return CGPoint(x: rect.midX, y: rect.midY)
   }
 
+  // A tap only reports a click; the keyboard is a two-finger tap away.
   @objc func _on1fTap(_ recognizer: UITapGestureRecognizer) {
     let point = recognizer.location(in: recognizer.view)
     switch recognizer.state {
     case .recognized:
-      let wasInDragMode = _mouseDragMode
-      let cmdPressed = recognizer.modifierFlags.contains(.command)
-
-      if focused {
-        if cmdPressed {
-          if _mouseDragMode {
-            _endMouseDrag(at: point)
-          } else {
-            _armMouseDrag()
-            _pressMouseDrag(at: point)
-          }
-        } else {
-          _wkWebView?.evaluateJavaScript("term_reportMouseClick(\(point.x), \(point.y), 1, \(BLKDefaults.isKeyCastsOn() ? "true" : "false"));", completionHandler: nil)
-        }
+      guard _ownsInput else {
+        return
       }
 
-      if !cmdPressed && !wasInDragMode {
-        if let target = _wkWebView?.target(forAction: #selector(focusOnShellTapAction(_:)), withSender: self) as? UIResponder {
-          target.perform(#selector(focusOnShellTapAction(_:)), with: self)
+      if recognizer.modifierFlags.contains(.command) {
+        if _mouseDragMode {
+          _endMouseDrag(at: point)
+        } else {
+          _armMouseDrag()
+          _pressMouseDrag(at: point)
         }
+      } else {
+        _wkWebView?.evaluateJavaScript("term_reportMouseClick(\(point.x), \(point.y), 1, \(BLKDefaults.isKeyCastsOn() ? "true" : "false"));", completionHandler: nil)
       }
     default: break
     }
   }
-  
+
   @objc func _onSecondaryClick(_ recognizer: UITapGestureRecognizer) {
     guard
       recognizer.state == .recognized,
-      focused,
+      _ownsInput,
       recognizer.modifierFlags.contains(.command)
     else {
       // Without cmd the click is left to the terminal menu.
@@ -443,8 +438,8 @@ fileprivate struct TermCell: Equatable {
   @objc func _on2fTap(_ recognizer: UITapGestureRecognizer) {
     switch recognizer.state {
     case .recognized:
-      if let target = _wkWebView?.target(forAction: #selector(newShellAction), withSender: self) as? UIResponder {
-        target.perform(#selector(newShellAction), with: self)
+      if let target = _wkWebView?.target(forAction: #selector(toggleKeyboardAction), withSender: self) as? UIResponder {
+        target.perform(#selector(toggleKeyboardAction), with: self)
       }
     default: break
     }
@@ -455,7 +450,7 @@ fileprivate struct TermCell: Equatable {
 
     switch recognizer.state {
     case .began:
-      guard focused, !_mouseDragMode else {
+      guard _ownsInput, !_mouseDragMode else {
         return
       }
       _armMouseDrag()
@@ -512,7 +507,7 @@ fileprivate struct TermCell: Equatable {
   }
   
   @objc func _onHover(_ recognizer: UIHoverGestureRecognizer) {
-    guard focused else {
+    guard _ownsInput else {
       return
     }
 
@@ -531,11 +526,7 @@ fileprivate struct TermCell: Equatable {
 
   }
 
-  @objc func newShellAction() {
-
-  }
-
-  @objc func focusOnShellTapAction(_ sender: WKWebViewGesturesInteraction) {
+  @objc func toggleKeyboardAction() {
 
   }
 
@@ -550,13 +541,6 @@ fileprivate struct TermCell: Equatable {
 }
 
 extension WKWebViewGesturesInteraction: UIGestureRecognizerDelegate {
-  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    if gestureRecognizer === _1fTapRecognizer {
-      lastTapBeganAt = touch.timestamp
-    }
-    return true
-  }
-
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
     // When in drag mode, the 1f pan should be exclusive - don't allow other gestures
     if _mouseDragMode && gestureRecognizer === _1fPanRecognizer {

@@ -157,7 +157,15 @@ import Combine
     return item
   }
   
+  // Set by dismissKeyboard(). WebKit refocuses the hidden input element on a
+  // tap (_singleTapRecognized -> becomeFirstResponder), which would bring the
+  // keyboard back; only an explicit focus (TermController.activateInput) clears it.
+  var keyboardDismissed = false
+
   override func becomeFirstResponder() -> Bool {
+    if keyboardDismissed {
+      return false
+    }
     // Don't become first responder if blocked (e.g., during Snips Input Mode)
     if device?.shouldBlockFirstResponder == true {
       return false
@@ -209,6 +217,7 @@ import Combine
     kbView.isHidden = true
     contentView()?.reloadInputViews()
     _ = resignFirstResponder()
+    keyboardDismissed = true
   }
 
   /// Plain resign. Does not tear down the accessory view, so the keyboard

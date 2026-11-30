@@ -59,6 +59,8 @@ Read these before digging into the code:
   `xcfs/Package.swift` replaced it.
 - `Appearance-Style-and-Display.md` — Style/Display settings architecture.
 - `Resources/FontsAndThemes.md` — fonts and themes.
+- `docs/custom/Touch-Interaction.md` — tap clicks, two-finger tap toggles the
+  keyboard, the Cmd-only toolbar button creates a new shell.
 
 The `custom` branch adds the build tooling and drops the two entitlements above;
 document later additions under `docs/custom/`.

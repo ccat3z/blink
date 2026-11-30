@@ -98,7 +98,7 @@ extension KBLayout {
     ],
     [
       .arrows(traits: .default - .cmdOn),
-      .icon(.hideKB, traits: .default - .cmdOff),
+      .icon(.newShell, traits: .default - .cmdOff),
       .wideKey(.cmd, traits: .default + .hkb),
     ])
   }

@@ -501,6 +501,9 @@ extension TermController: TermDeviceDelegate {
       return
     }
 
+    // An explicit focus lifts the tap block a keyboard dismissal left behind.
+    _termDevice.view?.webView.keyboardDismissed = false
+
     KBTracker.shared.input?.reset()
 
     if !isAttached {

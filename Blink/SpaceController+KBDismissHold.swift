@@ -32,14 +32,15 @@
 import UIKit
 
 extension SpaceController {
-  // Keeps a dismissed software keyboard down until a tap event.
+  // Keeps a dismissed software keyboard down until an explicit focus request
+  // (two-finger tap, command, dismissed sheet) arrives.
   struct KBDismissHold {
     private enum State {
       case off
       // The window went to the back with the software keyboard down.
       case armed
-      // The window is in front again, waiting for a tap that started after this.
-      case holding(since: TimeInterval)
+      // The window is in front again, still with the keyboard down.
+      case holding
     }
 
     private var _state = State.off
@@ -57,15 +58,10 @@ extension SpaceController {
       case (.explicit, _), (_, .off):
         return true
       case (.activation, .armed):
-        _state = .holding(since: ProcessInfo.processInfo.systemUptime)
+        _state = .holding
         return false
       case (.activation, .holding):
         return false
-      case (.tap, .armed):
-        // The window isn't in front yet, so this is the tap bringing it there.
-        return false
-      case (.tap(let began), .holding(let since)):
-        return began > since
       }
     }
   }

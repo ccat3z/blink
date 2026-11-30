@@ -36,12 +36,10 @@ import SwiftUI
 class SpaceController: UIViewController {
 
   enum FocusRequest {
-    // Asked for directly: a command, a dismissed sheet, a menu.
+    // Asked for directly: a two-finger tap, a command, a dismissed sheet, a menu.
     case explicit
     // The window came to the front.
     case activation
-    // A tap on the terminal, with the time its touch began.
-    case tap(began: TimeInterval)
   }
   
   struct UIState: UserActivityCodable {
@@ -801,15 +799,20 @@ extension SpaceController {
     case .hideKeyboard: KBTracker.shared.input?.dismissKeyboard()
     }
   }
-  
+
   @objc func focusOnShellAction() {
     focusOnShell()
   }
 
-  @objc func focusOnShellTapAction(_ sender: WKWebViewGesturesInteraction) {
-    focusOnShell(.tap(began: sender.lastTapBeganAt))
+  // Two-finger tap on the terminal.
+  @objc func toggleKeyboardAction() {
+    if currentTerm()?.termView.isFocused() == true {
+      KBTracker.shared.input?.dismissKeyboard()
+    } else {
+      focusOnShell()
+    }
   }
-  
+
   @objc public func scaleWithPich(_ pinch: UIPinchGestureRecognizer) {
     currentTerm()?.scaleWithPich(pinch)
   }
