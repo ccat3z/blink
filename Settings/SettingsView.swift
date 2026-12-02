@@ -42,6 +42,7 @@ struct SettingsView: View {
   @State private var _iCloudSyncOn = BKUserConfigurationManager.userSettingsValue(forKey: BKUserConfigiCloud)
   @State private var _autoLockOn = BKUserConfigurationManager.userSettingsValue(forKey: BKUserConfigAutoLock)
   @State private var _xCallbackUrlOn = BLKDefaults.isXCallBackURLEnabled()
+  @State private var _fileLogging = Zuse.fileLoggingEnabled
   @State private var _defaultUser = BLKDefaults.defaultUserName() ?? ""
   @StateObject private var _entitlements: EntitlementsManager = .shared
   @StateObject private var _model = PurchasesUserModel.shared
@@ -189,6 +190,22 @@ struct SettingsView: View {
         } details: {
           XCallbackUrlSettingsView()
         }
+      }
+
+      Section {
+        Toggle(isOn: Binding(
+          get: { _fileLogging },
+          set: {
+            Zuse.fileLoggingEnabled = $0
+            _fileLogging = $0
+          }
+        )) {
+          Label("File log", systemImage: "doc.text")
+        }
+      } header: {
+        Text("Diagnostics")
+      } footer: {
+        Text("Appends to ~/Documents/blink.log (Files > On My iPhone > Blink). Takes effect after relaunch.")
       }
 
       Section("Get in touch") {

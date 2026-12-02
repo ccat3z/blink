@@ -456,6 +456,11 @@ final class SessionStore {
    do {
       let sessionURL = try _fsSessionURL(key)
       let data = try Data(contentsOf: sessionURL)
+      // A mosh snapshot only resumes while it is the client's latest state;
+      // its age says whether the client could have run past it.
+      let modified = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path))?[.modificationDate] as? Date
+      let age = modified.map { String(format: "%.0fs ago", Date().timeIntervalSince($0)) } ?? "unknown"
+      log.info("archive \(key.short) \(data.count)B written \(age)")
       return data
     } catch {
       return nil

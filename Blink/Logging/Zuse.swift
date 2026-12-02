@@ -61,11 +61,27 @@ final class Zuse {
 
   static let maxLogBytes: UInt64 = 5 * 1024 * 1024
 
+  // Standard-Defaults key for the file log switch (Settings > Diagnostics). The
+  // handlers are built once per process, so a change applies on the next launch.
+  static let fileLoggingKey = "ZuseFileLogging"
+
+  static var fileLoggingEnabled: Bool {
+    get { UserDefaults.standard.bool(forKey: fileLoggingKey) }
+    set { UserDefaults.standard.set(newValue, forKey: fileLoggingKey) }
+  }
+
+  // Reachable from Files (On My iPhone > Blink) and from the shell as ~/Documents/blink.log.
+  static var logFileURL: URL? {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("blink.log")
+  }
+
   private let handlers: [BlinkLogging.LogHandlerFactory]
   // Retained to keep the file handle open.
   private let sessionFile: SessionLogFile?
 
-  private init(config: LogConfig = .default) {
+  private init() {
+    let config = Self._resolveConfig()
     var handlers = [BlinkLogging.LogHandlerFactory]()
     var sessionFile: SessionLogFile?
 
@@ -82,6 +98,17 @@ final class Zuse {
 
     self.handlers = handlers
     self.sessionFile = sessionFile
+
+    if let url = config.fileURL {
+      logger(.app).info("file log at \(url.path)")
+    }
+  }
+
+  private static func _resolveConfig() -> LogConfig {
+    guard fileLoggingEnabled, let url = logFileURL else {
+      return .default
+    }
+    return LogConfig(minLevel: .info, components: nil, fileURL: url)
   }
 
   // MARK: - Public API

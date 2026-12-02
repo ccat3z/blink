@@ -83,6 +83,10 @@ enum MoshError: Error, LocalizedError {
   private let escapeKey: String
   private var logger: MoshLogger! = nil
   var isRunloopRunning = false
+  // Session diagnostics that must outlive the terminal (file log), unlike
+  // `logger`, which writes to the terminal's stderr.
+  private let zlog = Zuse.logger(.machine, "Mosh")
+  private var suspendStartedAt: Date? = nil
 
   let stateCallback: mosh_state_callback = { (context, buffer, size) in
     guard let buffer = buffer, let context = context else {
@@ -118,6 +122,7 @@ enum MoshError: Error, LocalizedError {
     // In Swift we need to cast.
     if let initialMoshParams = self.sessionParams as? MoshParams,
        initialMoshParams.hasEncodedState() {
+      zlog.info("main: restore ip=\(initialMoshParams.ip ?? "nil") port=\(initialMoshParams.port ?? "nil")")
       return moshMain(initialMoshParams)
     } else {
       let command: MoshCommand
@@ -135,6 +140,7 @@ enum MoshError: Error, LocalizedError {
         moshParams = try startMoshServer(using: command)
         self.copyToSession(moshParams: moshParams)
       } catch {
+        zlog.error("main: bootstrap failed \(error) - \(error.localizedDescription)")
         return die(message: "\(error) - \(error.localizedDescription)")
       }
 
@@ -234,6 +240,7 @@ enum MoshError: Error, LocalizedError {
       }
       moshServerParams = _moshServerParams
       log.info("Remote Mosh server bootstrapped with params \(moshServerParams)")
+      zlog.info("bootstrap ip=\(moshServerParams.remoteIP) family=\(Self.addressFamily(of: moshServerParams.remoteIP)) port=\(moshServerParams.udpPort) experimentalIP=\(moshClientParams.experimentalRemoteIP.rawValue) sshFamily=\(command.addressFamily?.rawValue ?? "any")")
 
       if moshServerParams.isRunningOlderStaticVersion() {
         print("New Blink mosh-server available. Use --install-static to update.", to: &self.stderr)
@@ -264,6 +271,14 @@ enum MoshError: Error, LocalizedError {
       setenv("PATH_LOCALE", ccharLocalesPath, 1)
     }
 
+    let ip = moshParams.ip ?? "nil"
+    // The server is a literal address and the client never re-resolves it, so
+    // the family the saved address resolves to has to be one the current
+    // path carries; otherwise UDP goes nowhere while SSH (by name) still works.
+    zlog.info("mosh_main start ip=\(ip) family=\(Self.addressFamily(of: ip)) port=\(moshParams.port ?? "nil") state=\(encodedState.count)B size=\(device.cols)x\(device.rows) \(NetworkPathMonitor.shared.snapshot)")
+    let startedAt = Date()
+    self.device.markMoshStarted()
+
     mosh_main(
       self.stdin.file,
       self.stdout.file,
@@ -279,7 +294,26 @@ enum MoshError: Error, LocalizedError {
       moshParams.predictOverwrite
     )
 
+    zlog.info("mosh_main exit after \(String(format: "%.1f", Date().timeIntervalSince(startedAt)))s")
+    self.device.markMoshFinished()
+
     return 0
+  }
+
+  static func addressFamily(of ip: String) -> String {
+    var hints = addrinfo(
+      ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_DGRAM, ai_protocol: IPPROTO_UDP,
+      ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
+    var result: UnsafeMutablePointer<addrinfo>? = nil
+    guard getaddrinfo(ip, nil, &hints, &result) == 0, let first = result?.pointee else {
+      return "unresolved"
+    }
+    defer { freeaddrinfo(result) }
+    switch first.ai_family {
+    case AF_INET: return "v4"
+    case AF_INET6: return "v6"
+    default: return "af\(first.ai_family)"
+    }
   }
 
   private func getMoshServerStartupArgs(udpPort: String?,
@@ -498,6 +532,7 @@ enum MoshError: Error, LocalizedError {
   }
 
   @objc public override func kill() {
+    zlog.info("kill isRunloop=\(isRunloopRunning)")
     if isRunloopRunning {
       proxyStream?.cancel()
       proxyStream = nil
@@ -515,15 +550,20 @@ enum MoshError: Error, LocalizedError {
       // Freeze the last mosh frame on the device before asking mosh to wind down.
       self.device.pauseViewOutput()
       suspendSemaphore = DispatchSemaphore(value: 0)
+      suspendStartedAt = Date()
       // MOSH-ESC C-z
       self.device.write(String("\(self.escapeKey)\u{1a}"))
-      print("Session suspend called")
       let result = suspendSemaphore!.wait(timeout: (DispatchTime.now() + 2.0))
-      print("Session suspended")
-      if result != .success {
+      let elapsed = suspendStartedAt.map { String(format: "%.2f", Date().timeIntervalSince($0)) } ?? "?"
+      if result == .success {
+        zlog.info("suspend: state captured in \(elapsed)s")
+      } else {
         // If we failed to capture state, resume now
+        zlog.warn("suspend: no state within \(elapsed)s (\(result == .timedOut ? "timed out" : "failed")); archive will have no snapshot")
         self.device.resumeViewOutput()
       }
+    } else {
+      zlog.info("suspend: skipped, bootstrap still running")
     }
   }
 
@@ -541,7 +581,8 @@ enum MoshError: Error, LocalizedError {
 
   func onStateEncoded(_ encodedState: Data) {
     self.sessionParams.putEncodedState(encodedState)
-    print("Encoding session")
+    let elapsed = suspendStartedAt.map { String(format: "%.2f", Date().timeIntervalSince($0)) } ?? "-"
+    zlog.info("state encoded \(encodedState.count)B \(elapsed)s after suspend request")
     if let sema = suspendSemaphore {
       sema.signal()
     }

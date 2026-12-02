@@ -108,6 +108,11 @@
 - (void)pauseViewOutput;
 - (void)resumeViewOutput;
 
+// Mosh diagnostics: the mosh client is about to run against this device, and
+// has returned.
+- (void)markMoshStarted;
+- (void)markMoshFinished;
+
 
 @end
 

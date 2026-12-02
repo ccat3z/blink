@@ -31,6 +31,7 @@
 
 
 import Foundation
+import Network
 import SafariServices
 import SwiftUI
 
@@ -60,6 +61,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       return
     }
     log.info("willConnect role=\(session.role.rawValue)")
+    NetworkPathMonitor.shared.start()
 
     defer {
       self._makePaywallWindowIfNeeded()
@@ -254,6 +256,53 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
     }
     Zuse.logger(.machine, "Scene").info("resume \(seen.count) active machine(s)")
+  }
+}
+
+/// Logs every network path change so a failed connect (mosh over UDP) can be
+/// lined up with what the device thought of its network at the time. The
+/// latest path is kept for a snapshot at the moment a client starts.
+final class NetworkPathMonitor {
+  static let shared = NetworkPathMonitor()
+
+  private let _monitor = NWPathMonitor()
+  private let _queue = DispatchQueue(label: "sh.blink.network.path")
+  private var _started = false
+  private(set) var path: NWPath? = nil
+  private let log = Zuse.logger(.machine, "Network")
+
+  func start() {
+    guard !_started else {
+      return
+    }
+    _started = true
+    _monitor.pathUpdateHandler = { [weak self] p in
+      guard let self = self else { return }
+      self.path = p
+      self.log.info("path \(Self.describe(p))")
+    }
+    _monitor.start(queue: _queue)
+  }
+
+  var snapshot: String {
+    path.map(Self.describe) ?? "unknown"
+  }
+
+  static func describe(_ p: NWPath) -> String {
+    let status: String
+    switch p.status {
+    case .satisfied: status = "satisfied"
+    case .unsatisfied: status = "unsatisfied"
+    case .requiresConnection: status = "requiresConnection"
+    @unknown default: status = "unknown"
+    }
+    var parts = ["status=\(status)"]
+    if p.isExpensive { parts.append("expensive") }
+    if p.isConstrained { parts.append("constrained") }
+    parts.append("v4=\(p.supportsIPv4) v6=\(p.supportsIPv6)")
+    let ifaces = p.availableInterfaces.map { String(describing: $0.type) }
+    if !ifaces.isEmpty { parts.append("ifaces=\(ifaces.joined(separator: ","))") }
+    return parts.joined(separator: " ")
   }
 }
 

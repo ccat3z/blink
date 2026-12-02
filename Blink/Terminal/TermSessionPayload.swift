@@ -74,6 +74,8 @@ private enum TermSessionPayloadKey: CodingKey {
 
 class MCPSessionPayload : TermSessionPayload {
   static var sessionType: TermSessionPayloadType { .mcp }
+  private static let log = Zuse.logger(.machine, "Mosh")
+
   private var _session: MCPSession? = nil
   private var _initialParams: MCPParams
   private var _snapshot: Data? = nil
@@ -87,6 +89,7 @@ class MCPSessionPayload : TermSessionPayload {
   func start(in device: TermDevice, sessionKey: String) {
     // Inject snapshot into params before the session reads them, then clear.
     if let snapshot = _snapshot {
+      Self.log.info("cold start with snapshot \(snapshot.count)B")
       _initialParams.putEncodedState(snapshot)
       _snapshot = nil
     }
@@ -104,7 +107,12 @@ class MCPSessionPayload : TermSessionPayload {
     if session.sessionParams.hasEncodedState() {
       // Lift the pause set during suspend so mosh's re-draw reaches hterm.
       session.device?.resumeViewOutput()
+      // From here the client runs past the archived state; the archive is
+      // stale until the next suspend writes a fresh one.
+      Self.log.info("warm resume: client restarts from the archived state")
       session.execute(withArgs: "")
+    } else {
+      Self.log.warn("warm resume: no state to resume from")
     }
   }
 
@@ -113,7 +121,7 @@ class MCPSessionPayload : TermSessionPayload {
     session.suspend()
     // Extract snapshot from params. After this, params are clean config.
     _snapshot = session.sessionParams.takeEncodedState()
-    debugPrint("MCP has encoded state", _snapshot != nil)
+    Self.log.info("payload suspend: snapshot=\(_snapshot.map { "\($0.count)B" } ?? "none")")
   }
 
   private enum Key: CodingKey { case sessionParams }

@@ -30,6 +30,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #import "TermDevice.h"
+#import "Blink-Swift.h"
 
 static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   // Find the first UTF mark and compare with the iterator.
@@ -63,6 +64,9 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
 
 @interface ViewStream: NSObject
   @property TermView *view;
+// Sees every chunk that reaches the stream, before the UTF-8 handling.
+// Nil unless a mosh client is running: the output path pays nothing otherwise.
+@property (copy) void (^onData)(const void *, size_t);
 @end
 
 @implementation ViewStream {
@@ -99,6 +103,10 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
     const void * buffer;
     size_t len;
     data = dispatch_data_create_map(data, &buffer, &len);
+
+    if (self.onData) {
+      self.onData(buffer, len);
+    }
 
     NSString *output = [[NSString alloc] initWithBytes:buffer length:len encoding:NSUTF8StringEncoding];
 
@@ -160,6 +168,14 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   ViewStream *_errStream;
   BOOL _outputPaused;
 
+  // Mosh diagnostics. _moshStartedAt and _moshOutputSeen are touched on _queue
+  // only; the input counter is bumped from the writer thread and read on
+  // _queue, which is a benign race for a log line.
+  NSDate *_moshStartedAt;
+  BOOL _moshOutputSeen;
+  BOOL _moshInputLogged;
+  NSInteger _moshPendingInputBytes;
+
   dispatch_semaphore_t _readlineSema;
   NSString *_readlineResult;
 }
@@ -195,8 +211,77 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
     _outStream = [[ViewStream alloc] initWithQueue:_queue fd:_poutput[0]];
     _errStream = [[ViewStream alloc] initWithQueue:_queue fd:_perror[0]];
   }
-  
+
   return self;
+}
+
+#pragma mark - Mosh diagnostics
+
+// The mosh client is about to run: time its first output. A resumed client
+// that never hears back from the server shows nothing until its own
+// "last contact" line, which is what this measures. Called from the session
+// thread, never from _queue, so the hooks can be installed synchronously.
+- (void)markMoshStarted {
+  dispatch_sync(_queue, ^{
+    _moshStartedAt = [NSDate date];
+    _moshOutputSeen = NO;
+    _moshInputLogged = NO;
+    _moshPendingInputBytes = 0;
+
+    __weak TermDevice *weakSelf = self;
+    _outStream.onData = ^(const void *bytes, size_t len) { [weakSelf _moshDidOutput:bytes length:len isErr:NO]; };
+    _errStream.onData = ^(const void *bytes, size_t len) { [weakSelf _moshDidOutput:bytes length:len isErr:YES]; };
+  });
+}
+
+- (void)markMoshFinished {
+  dispatch_sync(_queue, ^{
+    _moshStartedAt = nil;
+    // The client's last stderr line (its exit reason) may still be in the
+    // pipe; keep the hooks a moment longer unless another client started.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC)), _queue, ^{
+      if (!_moshStartedAt) {
+        _outStream.onData = nil;
+        _errStream.onData = nil;
+      }
+    });
+  });
+}
+
+// Runs on _queue. The stdout path only reads the length; stderr is rare and
+// is the only one that pays for a string.
+- (void)_moshDidOutput:(const void *)bytes length:(size_t)len isErr:(BOOL)isErr
+{
+  if (_moshStartedAt && !_moshOutputSeen) {
+    _moshOutputSeen = YES;
+    [[ZuseLog machine:@"Mosh"] info:[NSString stringWithFormat:
+      @"first mosh output after %.2fs (%lu bytes, %@); %ld input bytes written before it",
+      -[_moshStartedAt timeIntervalSinceNow], (unsigned long)len, isErr ? @"stderr" : @"stdout",
+      (long)_moshPendingInputBytes]];
+  }
+
+  if (isErr && len > 0) {
+    NSString *text = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"<non-utf8>";
+    if (text.length > 200) {
+      text = [[text substringToIndex:200] stringByAppendingString:@"…"];
+    }
+    [[ZuseLog machine:@"Mosh"] info:[NSString stringWithFormat:@"stderr: %@",
+      [text stringByReplacingOccurrencesOfString:@"\n" withString:@"⏎"]]];
+  }
+}
+
+- (void)_moshCountInput:(NSUInteger)len
+{
+  if (!_moshStartedAt || _moshOutputSeen) {
+    return;
+  }
+  _moshPendingInputBytes += len;
+  if (!_moshInputLogged) {
+    _moshInputLogged = YES;
+    [[ZuseLog machine:@"Mosh"] info:[NSString stringWithFormat:
+      @"input written with no mosh output yet (%.2fs after start)",
+      -[_moshStartedAt timeIntervalSinceNow]]];
+  }
 }
 
 - (struct winsize *)window
@@ -253,6 +338,7 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
 {
   NSUInteger len = [input lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
   write(_pinput[1], input.UTF8String, len);
+  [self _moshCountInput:len];
 }
 
 - (void)writeIn:(NSString *)input

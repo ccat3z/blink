@@ -85,6 +85,8 @@ Read these before digging into the code:
 - `Resources/FontsAndThemes.md` — fonts and themes.
 - `docs/custom/Touch-Interaction.md` — tap clicks, two-finger tap toggles the
   keyboard, the Cmd-only toolbar button creates a new shell.
+- `docs/custom/Logging.md` — the Settings file-log switch and the mosh
+  diagnostics log points.
 - `docs/custom/Duo-Fill-Layout.md` — on iPhone Duo, Fill keeps clear of the
   camera/Dynamic Island column via UIKit's reserved regions.
 

@@ -40,6 +40,7 @@
 
 #import "BKUserConfigurationManager.h"
 #import "BlinkPaths.h"
+#import "Blink-Swift.h"
 
 #include <ios_system/ios_system.h>
 
@@ -102,6 +103,10 @@
       if (self.sessionParams.hasEncodedState) {
         return;
       }
+    } else if ([@"mosh" isEqualToString:self.sessionParams.childSessionType]) {
+      // The archive carried the mosh server params but no snapshot (suspend
+      // timed out), so this slot cannot resume; it falls through to the prompt.
+      [[ZuseLog machine:@"Mosh"] info:@"mcp: mosh slot without snapshot, not resuming"];
     }
 
     NSString *initialCommand = self.sessionParams.initialCommand;
