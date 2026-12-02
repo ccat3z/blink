@@ -40,6 +40,9 @@
 @property (nonatomic, assign) BKLayoutMode currentLayoutMode;
 @property (nonatomic, assign) BOOL isLayoutLocked;
 @property (nonatomic, assign) CGRect lockedFrame;
+// Superview size the Duo Fill insets were computed for; zero when none.
+@property (nonatomic, assign) CGSize duoFillSize;
+@property (nonatomic, assign) NSUInteger duoFillSettleTries;
 
 // Constraint properties
 @property (nonatomic, strong) NSLayoutConstraint *topConstraint;
@@ -153,6 +156,8 @@
     if (self.isLayoutLocked) return;
 
     self.currentLayoutMode = mode;
+    self.duoFillSize = CGSizeZero;
+    self.duoFillSettleTries = 0;
     [self updateConstraintsForCurrentState];
 }
 
@@ -168,9 +173,29 @@
     }
 }
 
+- (BOOL)isDuoFill {
+    return DeviceInfo.shared.isDuo
+        && [LayoutConstraintManager resolve:self.currentLayoutMode] == BKLayoutModeFill;
+}
+
 - (void)updateConstraintsForCurrentState {
     if (self.isLayoutLocked) return;
 
+    CGSize size = self.managedView.superview.bounds.size;
+    if ([self isDuoFill]) {
+        // Fill on Duo is settled once per geometry. Whatever moves the system
+        // chrome without resizing the window (a Live Activity growing the
+        // Dynamic Island) is ignored: it is a transient overlay, and resizing
+        // for it would reflow the terminal every time.
+        if (!CGSizeEqualToSize(self.duoFillSize, CGSizeZero) && CGSizeEqualToSize(self.duoFillSize, size)) return;
+        self.duoFillSettleTries = 0;
+    }
+
+    [self _applyInsetsForCurrentState];
+    [self _settleDuoFillSize:size];
+}
+
+- (void)_applyInsetsForCurrentState {
     UIEdgeInsets insets = [self calculateInsetsForLayoutMode:self.currentLayoutMode];
 
     if (!UIEdgeInsetsEqualToEdgeInsets(self.currentInsets, insets)) {
@@ -180,6 +205,30 @@
         self.bottomConstraint.constant = -insets.bottom;
         self.bottomFallbackConstraint.constant = -insets.bottom;
     }
+}
+
+// The reserved regions and the root margins arrive after the first layout,
+// so keep re-evaluating for a short while. After that Fill stays put until
+// the geometry or the mode changes.
+- (void)_settleDuoFillSize:(CGSize)size {
+    static const NSUInteger kMaxSettleTries = 10;
+    if (![self isDuoFill]) {
+        self.duoFillSize = CGSizeZero;
+        return;
+    }
+    self.duoFillSize = size;
+    if (self.duoFillSettleTries >= kMaxSettleTries) return;
+    self.duoFillSettleTries++;
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) self = weakSelf;
+        if (!self || !self.managedView.superview) return;
+        CGSize size = self.managedView.superview.bounds.size;
+        if (!CGSizeEqualToSize(self.duoFillSize, size)) return;
+        [self _applyInsetsForCurrentState];
+        [self _settleDuoFillSize:size];
+    });
 }
 
 // Freeze the view to an absolute frame, with no kbd pull.
@@ -236,6 +285,41 @@
     return UIEdgeInsetsZero;
 }
 
+// Hardware housing the safe area keeps clear (the camera column). Only
+// regions anchored to a screen edge and sitting entirely inside the unsafe
+// margin count: Fill may take that margin down to a third, but never under
+// hardware. The Dynamic Island floats in that margin and a Live Activity
+// resizes it; it is never counted, Fill ignores it in every state.
+- (UIEdgeInsets)occlusionClearanceInView:(UIView *)view safeArea:(UIEdgeInsets)safeArea {
+    UIEdgeInsets clearance = UIEdgeInsetsZero;
+    if (@available(iOS 27.1, *)) {
+        static const CGFloat kEdgeTolerance = 1.0;
+        CGRect bounds = view.bounds;
+        CGRect safe = UIEdgeInsetsInsetRect(bounds, safeArea);
+        for (UIViewReservedRegion *region in [view reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind]) {
+            CGRect frame = region.frame;
+            BOOL anchored = CGRectGetMinX(frame) <= CGRectGetMinX(bounds) + kEdgeTolerance
+                || CGRectGetMinY(frame) <= CGRectGetMinY(bounds) + kEdgeTolerance
+                || CGRectGetMaxX(frame) >= CGRectGetMaxX(bounds) - kEdgeTolerance
+                || CGRectGetMaxY(frame) >= CGRectGetMaxY(bounds) - kEdgeTolerance;
+            if (!anchored) continue;
+            if (safeArea.left > 0 && CGRectGetMaxX(frame) <= CGRectGetMinX(safe)) {
+                clearance.left = MAX(clearance.left, CGRectGetMaxX(frame) - CGRectGetMinX(bounds));
+            }
+            if (safeArea.right > 0 && CGRectGetMinX(frame) >= CGRectGetMaxX(safe)) {
+                clearance.right = MAX(clearance.right, CGRectGetMaxX(bounds) - CGRectGetMinX(frame));
+            }
+            if (safeArea.top > 0 && CGRectGetMaxY(frame) <= CGRectGetMinY(safe)) {
+                clearance.top = MAX(clearance.top, CGRectGetMaxY(frame) - CGRectGetMinY(bounds));
+            }
+            if (safeArea.bottom > 0 && CGRectGetMinY(frame) >= CGRectGetMaxY(safe)) {
+                clearance.bottom = MAX(clearance.bottom, CGRectGetMaxY(bounds) - CGRectGetMinY(frame));
+            }
+        }
+    }
+    return clearance;
+}
+
 - (UIEdgeInsets)calculateInsetsForLayoutMode:(BKLayoutMode)mode {
     UIView *view = self.managedView;
     UIWindow *window = view.window;
@@ -287,12 +371,21 @@
                     MAX(kFillMinMargin, MIN(safeFit.bottom, margins.bottom / 3.0)),
                     MAX(kFillMinMargin, MIN(safeFit.right, margins.right / 3.0))
                 );
-                if (rootView && view.superview) {
-                    UIEdgeInsets corners = [self additionalCornerInsetsFromRootView:rootView inView:view.superview];
-                    result.top = MAX(result.top, corners.top);
-                    result.left = MAX(result.left, corners.left);
-                    result.bottom = MAX(result.bottom, corners.bottom);
-                    result.right = MAX(result.right, corners.right);
+                if (view.superview) {
+                    if (rootView) {
+                        UIEdgeInsets corners = [self additionalCornerInsetsFromRootView:rootView inView:view.superview];
+                        result.top = MAX(result.top, corners.top);
+                        result.left = MAX(result.left, corners.left);
+                        result.bottom = MAX(result.bottom, corners.bottom);
+                        result.right = MAX(result.right, corners.right);
+                    }
+                    // The camera and the Dynamic Island sit in the asymmetric
+                    // margin; a third of it leaves the terminal under the island.
+                    UIEdgeInsets hardware = [self occlusionClearanceInView:view.superview safeArea:safeFit];
+                    result.top = MAX(result.top, hardware.top);
+                    result.left = MAX(result.left, hardware.left);
+                    result.bottom = MAX(result.bottom, hardware.bottom);
+                    result.right = MAX(result.right, hardware.right);
                 }
                 break;
             }
