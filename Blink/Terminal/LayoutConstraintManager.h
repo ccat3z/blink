@@ -53,6 +53,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)updateConstraintsForCurrentState;
 
+// Recomputes Duo Fill although the geometry did not change (posture change).
+- (void)invalidateDuoFillLayout;
+
 - (void)setLayoutLocked:(BOOL)locked withFrame:(CGRect)frame;
 
 - (void)updateKeyboardLayoutGuide:(nullable UIKeyboardLayoutGuide *)keyboardGuide;

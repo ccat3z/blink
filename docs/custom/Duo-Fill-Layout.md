@@ -27,11 +27,26 @@ the island in every state, in two ways:
   and takes only those anchored to a screen edge and entirely inside the
   unsafe margin: the camera housing (`382 0 84 82`). The island floats in
   that margin (`399.7 29.3 37 37`) and is never counted, so the hardware
-  clearance is stable at 84 pt on the right. The rest keeps the third-and-
-  corner rule: `{17, 8, 11, 84}` on the 466×678 simulator.
+  clearance is stable at 84 pt on the right of the inner screen in portrait.
+  The rest keeps the third-and-corner rule (`{17, 8, 11}` on the other
+  edges).
 
 `TermView.updateConstraints` must not read the regions: UIKit re-runs it
 whenever they change, which is exactly the Live Activity trigger.
+
+## Folded: the outer screen keeps the column
+
+The outer screen is too narrow to give up the camera column, so Fill avoids
+it only while the hinge is not closed. `TermView` installs a
+`UIHingeInteraction` (iOS 27.1) when it joins a window and feeds
+`DeviceInfo.updateHingeStatus:`; `isFolded` is `UIHingeStatusClosed`. A change
+calls `invalidateDuoFillLayout`, since the posture moves the chrome without
+necessarily resizing the window first. Folded, Fill is the plain third-and-
+corner rule again and the terminal runs under the island, as before the
+camera clearance existed.
+
+The simulator reports the hinge as closed (`status=1`, angle 0): it models
+the outer screen, so on it Fill never avoids the column.
 
 Division regions (the fold, active only while partly open) are not handled;
 the simulator cannot emulate the posture.

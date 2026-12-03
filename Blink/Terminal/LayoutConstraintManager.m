@@ -178,6 +178,12 @@
         && [LayoutConstraintManager resolve:self.currentLayoutMode] == BKLayoutModeFill;
 }
 
+- (void)invalidateDuoFillLayout {
+    self.duoFillSize = CGSizeZero;
+    self.duoFillSettleTries = 0;
+    [self updateConstraintsForCurrentState];
+}
+
 - (void)updateConstraintsForCurrentState {
     if (self.isLayoutLocked) return;
 
@@ -381,11 +387,14 @@
                     }
                     // The camera and the Dynamic Island sit in the asymmetric
                     // margin; a third of it leaves the terminal under the island.
-                    UIEdgeInsets hardware = [self occlusionClearanceInView:view.superview safeArea:safeFit];
-                    result.top = MAX(result.top, hardware.top);
-                    result.left = MAX(result.left, hardware.left);
-                    result.bottom = MAX(result.bottom, hardware.bottom);
-                    result.right = MAX(result.right, hardware.right);
+                    // Folded, the outer screen is too narrow to give up the column.
+                    if (!DeviceInfo.shared.isFolded) {
+                        UIEdgeInsets hardware = [self occlusionClearanceInView:view.superview safeArea:safeFit];
+                        result.top = MAX(result.top, hardware.top);
+                        result.left = MAX(result.left, hardware.left);
+                        result.bottom = MAX(result.bottom, hardware.bottom);
+                        result.right = MAX(result.right, hardware.right);
+                    }
                 }
                 break;
             }

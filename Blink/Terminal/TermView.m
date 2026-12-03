@@ -36,6 +36,7 @@
 #import "BKTheme.h"
 #import "TermJS.h"
 #import "LayoutConstraintManager.h"
+#import "DeviceInfo.h"
 #import <AVFoundation/AVFoundation.h>
 
 #import "Blink-Swift.h"
@@ -59,7 +60,8 @@ struct winsize __winSizeFromJSON(NSDictionary *json) {
 
 @implementation TermView {
   WKWebViewGesturesInteraction *_gestureInteraction;
-  
+  id _hingeInteraction;  // UIHingeInteraction, iOS 27.1
+
   BOOL _jsIsBusy;
   dispatch_queue_t _jsQueue;
   NSMutableString *_jsBuffer;
@@ -207,6 +209,25 @@ struct winsize __winSizeFromJSON(NSDictionary *json) {
   [super didMoveToWindow];
 
   [self setupWebViewConstraints];
+  [self setupHingeInteraction];
+}
+
+// The hinge tells which Duo screen this is: closed is the outer screen,
+// whose camera column Fill must not avoid. UIKit calls the handler with the
+// initial state and on every change while the view is in a window.
+- (void)setupHingeInteraction {
+  if (@available(iOS 27.1, *)) {
+    if (_hingeInteraction || !self.window || !DeviceInfo.shared.isDuo) return;
+    __weak typeof(self) weakSelf = self;
+    _hingeInteraction = [[UIHingeInteraction alloc]
+      initWithUpdateHandler:^(UIHingeInteraction *interaction, UIHingeInteractionUpdate *update) {
+        if (!update.hinge) return;
+        if ([DeviceInfo.shared updateHingeStatus:update.hinge.status]) {
+          [weakSelf.constraintManager invalidateDuoFillLayout];
+        }
+      }];
+    [self addInteraction:_hingeInteraction];
+  }
 }
 
 - (void)setupWebViewConstraints {

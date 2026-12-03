@@ -31,6 +31,7 @@
 
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -50,6 +51,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL hasCorners;
 @property (readonly) BOOL isDuo;
 @property (readonly) BOOL hasAppleSilicon;
+
+/// The Duo's hinge is closed: the app is on the outer screen. Fed by a
+/// `UIHingeInteraction` (iOS 27.1) through `updateHingeStatus:`; NO until then.
+@property (readonly) BOOL isFolded;
+
+/// Records a `UIHingeStatus` and returns whether it changed.
+- (BOOL)updateHingeStatus:(NSInteger)status;
 
 - (NSString *)deviceIcon;
 - (NSString *)onMyDevice;

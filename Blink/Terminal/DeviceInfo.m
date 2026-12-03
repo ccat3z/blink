@@ -36,7 +36,25 @@
 #import <sys/utsname.h>
 
 
-@implementation DeviceInfo
+@implementation DeviceInfo {
+  UIHingeStatus _hingeStatus;
+}
+
+- (BOOL)isFolded {
+  if (@available(iOS 27.1, *)) {
+    return _hingeStatus == UIHingeStatusClosed;
+  }
+  return NO;
+}
+
+- (BOOL)updateHingeStatus:(NSInteger)status {
+  if (@available(iOS 27.1, *)) {
+    if (_hingeStatus == (UIHingeStatus)status) return NO;
+    _hingeStatus = (UIHingeStatus)status;
+    return YES;
+  }
+  return NO;
+}
 
 + (DeviceInfo *)shared {
   static DeviceInfo *ctrl = nil;
