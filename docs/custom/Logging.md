@@ -40,6 +40,13 @@ all under `Machine/Mosh`:
   state older than what it has already seen).
 - `archive <key> … written Xs ago` — `SessionStore` on a cold resume, to
   compare against the last `warm resume`.
+- `page rebuilt in the background: leaving the suspended session asleep` /
+  `… in the foreground: resuming` — `TermController` when WebKit rebuilt the
+  page (`deviceIsReady` / `viewIsReadyAgain`). Only a foreground rebuild may
+  resume a suspended session: one resumed in the background runs past the
+  archive with nobody to see it, and the next cold restore from that archive
+  hangs on "last contact" (seen on 2026-12-03: background rebuild at 12:24,
+  stale cold restore at 13:08, every archive derived from it poisoned too).
 
 Server side, when a resumed client hangs on "last contact Xs ago":
 `tcpdump -ni any udp port <port>` shows whether its packets arrive and

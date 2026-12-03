@@ -155,6 +155,7 @@ private class ProxyView: UIView {
 
 class TermController: UIViewController {
   private let _meta: SessionMeta
+  private let log = Zuse.logger(.machine, "Mosh")
 
   private var _termDevice = TermDevice()
   private var _bag = Array<AnyCancellable>()
@@ -437,7 +438,7 @@ extension TermController: TermDeviceDelegate {
     if _sessionPayload != nil {
       _startSession()
     } else if _meta.isSuspended {
-      resumeIfNeeded()
+      _resumeIfNeededInPlace()
     } else {
       // Never archived — nothing to restore, start a default session.
       _sessionPayload = MCPSessionPayload(params: MCPParams())
@@ -452,10 +453,31 @@ extension TermController: TermDeviceDelegate {
     delegate?.terminalDeviceDidBecomeReady?(control: self)
   }
 
-  @objc public func viewIsReadyAgain() {
-    if _meta.isSuspended {
+  /// A page rebuilt while the scene is in the background (iOS reclaims the
+  /// WebContent process, WebKit reloads it) must not wake a suspended session.
+  /// A mosh client resumed unseen runs past its archived snapshot, and a
+  /// snapshot older than the server has already seen can never resume; the
+  /// archive on disk goes stale without anyone noticing. The foreground
+  /// transition (`Machine.resume`) resumes the session instead.
+  private var _sceneIsForeground: Bool {
+    let state = view.window?.windowScene?.activationState
+    return state == .foregroundActive || state == .foregroundInactive
+  }
+
+  /// Wakes a suspended session on a rebuilt page, unless that happened in
+  /// the background.
+  private func _resumeIfNeededInPlace() {
+    guard _meta.isSuspended else { return }
+    if _sceneIsForeground {
+      log.info("page rebuilt in the foreground: resuming")
       resumeIfNeeded()
+    } else {
+      log.info("page rebuilt in the background: leaving the suspended session asleep")
     }
+  }
+
+  @objc public func viewIsReadyAgain() {
+    _resumeIfNeededInPlace()
 
     if isAttached {
       _becomeFirstResponder()
