@@ -459,9 +459,27 @@ extension TermController: TermDeviceDelegate {
   /// snapshot older than the server has already seen can never resume; the
   /// archive on disk goes stale without anyone noticing. The foreground
   /// transition (`Machine.resume`) resumes the session instead.
+  /// A view that is not in a window yet (a page still being paged in, or a
+  /// paging that was cancelled) says nothing about the scene, so ask the
+  /// app's scenes instead of reading it as background.
   private var _sceneIsForeground: Bool {
-    let state = view.window?.windowScene?.activationState
-    return state == .foregroundActive || state == .foregroundInactive
+    if let scene = view.window?.windowScene {
+      return Self._isForeground(scene.activationState)
+    }
+    return UIApplication.shared.connectedScenes.contains { Self._isForeground($0.activationState) }
+  }
+
+  private static func _isForeground(_ state: UIScene.ActivationState) -> Bool {
+    state == .foregroundActive || state == .foregroundInactive
+  }
+
+  private var _sceneStateDescription: String {
+    if let scene = view.window?.windowScene {
+      return scene.activationState == .foregroundActive ? "active"
+        : scene.activationState == .foregroundInactive ? "inactive" : "\(scene.activationState.rawValue)"
+    }
+    let states = UIApplication.shared.connectedScenes.map { "\($0.activationState.rawValue)" }
+    return "no window; scenes=\(states.joined(separator: ","))"
   }
 
   /// Wakes a suspended session on a rebuilt page, unless that happened in
@@ -469,10 +487,10 @@ extension TermController: TermDeviceDelegate {
   private func _resumeIfNeededInPlace() {
     guard _meta.isSuspended else { return }
     if _sceneIsForeground {
-      log.info("page rebuilt in the foreground: resuming")
+      log.info("page rebuilt in the foreground (\(_sceneStateDescription)): resuming")
       resumeIfNeeded()
     } else {
-      log.info("page rebuilt in the background: leaving the suspended session asleep")
+      log.info("page rebuilt in the background (\(_sceneStateDescription)): leaving the suspended session asleep")
     }
   }
 
