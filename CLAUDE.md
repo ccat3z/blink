@@ -68,6 +68,22 @@ and install as separate apps on the phone:
 So the default loop for a change is `just STAGING=1 ios ota`; run the plain
 `just ios ota` only when promoting to stable.
 
+### Tests
+
+`BlinkTests` (hosted in the app) and `BlinkUITests` are in the `Blink` scheme.
+Layout-mode tests need the iPhone Duo simulator, the only phone with Fill:
+
+```bash
+xcodebuild test -project Blink.xcodeproj -scheme Blink \
+  -destination 'platform=iOS Simulator,name=iPhone Duo' \
+  -only-testing:BlinkTests/DuoFillLayoutTests -only-testing:BlinkUITests
+```
+
+The UI test skips anywhere else. Verify layout changes with these instead of
+driving the simulator by hand; the simulator reports the Duo's hinge as closed
+(outer screen) and cannot show a Live Activity, so that part is unit-tested on
+`LayoutConstraintManager.duoFillInsets`.
+
 ### Entitlements
 
 This fork drops `com.apple.developer.web-browser` and
@@ -87,8 +103,8 @@ Read these before digging into the code:
   keyboard, the Cmd-only toolbar button creates a new shell.
 - `docs/custom/Logging.md` — the Settings file-log switch and the mosh
   diagnostics log points.
-- `docs/custom/Duo-Fill-Layout.md` — on iPhone Duo, Fill keeps clear of the
-  camera/Dynamic Island column via UIKit's reserved regions.
+- `docs/custom/Duo-Fill-Layout.md` — on iPhone Duo, Fill lays the terminal
+  out as if the Dynamic Island did not exist; the layout tests.
 
 The `custom` branch adds the build tooling and drops the two entitlements above;
 document later additions under `docs/custom/`.

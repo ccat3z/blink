@@ -49,12 +49,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (BOOL)supportsLayoutMode:(BKLayoutMode)mode;
 
+// Fill insets on the iPhone Duo, a pure function of the terminal view's
+// geometry: a third of the margins that are not the Dynamic Island's.
+// `regions` are the active occlusion regions as CGRect NSValues in `bounds`.
++ (UIEdgeInsets)duoFillInsetsInBounds:(CGRect)bounds
+                             safeArea:(UIEdgeInsets)safeArea
+                              margins:(UIEdgeInsets)margins
+                              corners:(UIEdgeInsets)corners
+                              regions:(NSArray<NSValue *> *)regions;
+
 - (void)updateLayoutMode:(BKLayoutMode)mode;
 
 - (void)updateConstraintsForCurrentState;
-
-// Recomputes Duo Fill although the geometry did not change (posture change).
-- (void)invalidateDuoFillLayout;
 
 - (void)setLayoutLocked:(BOOL)locked withFrame:(CGRect)frame;
 

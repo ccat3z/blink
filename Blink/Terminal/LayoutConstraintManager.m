@@ -157,7 +157,6 @@
 
     self.currentLayoutMode = mode;
     self.duoFillSize = CGSizeZero;
-    self.duoFillSettleTries = 0;
     [self updateConstraintsForCurrentState];
 }
 
@@ -178,12 +177,6 @@
         && [LayoutConstraintManager resolve:self.currentLayoutMode] == BKLayoutModeFill;
 }
 
-- (void)invalidateDuoFillLayout {
-    self.duoFillSize = CGSizeZero;
-    self.duoFillSettleTries = 0;
-    [self updateConstraintsForCurrentState];
-}
-
 - (void)updateConstraintsForCurrentState {
     if (self.isLayoutLocked) return;
 
@@ -191,8 +184,8 @@
     if ([self isDuoFill]) {
         // Fill on Duo is settled once per geometry. Whatever moves the system
         // chrome without resizing the window (a Live Activity growing the
-        // Dynamic Island) is ignored: it is a transient overlay, and resizing
-        // for it would reflow the terminal every time.
+        // Dynamic Island, the safe area following it) is ignored: the terminal
+        // does not give the island room, so it must not react to it either.
         if (!CGSizeEqualToSize(self.duoFillSize, CGSizeZero) && CGSizeEqualToSize(self.duoFillSize, size)) return;
         self.duoFillSettleTries = 0;
     }
@@ -291,39 +284,53 @@
     return UIEdgeInsetsZero;
 }
 
-// Hardware housing the safe area keeps clear (the camera column). Only
-// regions anchored to a screen edge and sitting entirely inside the unsafe
-// margin count: Fill may take that margin down to a third, but never under
-// hardware. The Dynamic Island floats in that margin and a Live Activity
-// resizes it; it is never counted, Fill ignores it in every state.
-- (UIEdgeInsets)occlusionClearanceInView:(UIView *)view safeArea:(UIEdgeInsets)safeArea {
-    UIEdgeInsets clearance = UIEdgeInsetsZero;
+// Fill geometry on the Duo, a pure function of the terminal view's bounds.
+//
+// The terminal ignores the Dynamic Island and the camera: a safe-area margin
+// that exists only because an occlusion region sits in it is dropped, so
+// Fill is the minimum margin there, folded or not, and a Live Activity
+// growing the island changes nothing. The other margins (home indicator,
+// fold) keep upstream's rule: a third of the safe inset, minimum 8 pt, plus
+// the corner padding. `regions` are the occlusion regions as CGRect values
+// in `bounds`.
++ (UIEdgeInsets)duoFillInsetsInBounds:(CGRect)bounds
+                          safeArea:(UIEdgeInsets)safeArea
+                           margins:(UIEdgeInsets)margins
+                           corners:(UIEdgeInsets)corners
+                           regions:(NSArray<NSValue *> *)regions {
+    static const CGFloat kFillMinMargin = 8.0;
+    UIEdgeInsets fillSafe = safeArea;
+    CGRect safe = UIEdgeInsetsInsetRect(bounds, safeArea);
+    for (NSValue *value in regions) {
+        CGRect frame = value.CGRectValue;
+        // The margins the region lies entirely inside of are the island's.
+        if (safeArea.left > 0 && CGRectGetMaxX(frame) <= CGRectGetMinX(safe)) fillSafe.left = 0;
+        if (safeArea.right > 0 && CGRectGetMinX(frame) >= CGRectGetMaxX(safe)) fillSafe.right = 0;
+        if (safeArea.top > 0 && CGRectGetMaxY(frame) <= CGRectGetMinY(safe)) fillSafe.top = 0;
+        if (safeArea.bottom > 0 && CGRectGetMinY(frame) >= CGRectGetMaxY(safe)) fillSafe.bottom = 0;
+    }
+    UIEdgeInsets fillMargins = margins;
+    if (fillSafe.left == 0) fillMargins.left = 0;
+    if (fillSafe.right == 0) fillMargins.right = 0;
+    if (fillSafe.top == 0) fillMargins.top = 0;
+    if (fillSafe.bottom == 0) fillMargins.bottom = 0;
+
+    return UIEdgeInsetsMake(
+        MAX(kFillMinMargin, MAX(corners.top, MIN(fillSafe.top, fillMargins.top / 3.0))),
+        MAX(kFillMinMargin, MAX(corners.left, MIN(fillSafe.left, fillMargins.left / 3.0))),
+        MAX(kFillMinMargin, MAX(corners.bottom, MIN(fillSafe.bottom, fillMargins.bottom / 3.0))),
+        MAX(kFillMinMargin, MAX(corners.right, MIN(fillSafe.right, fillMargins.right / 3.0)))
+    );
+}
+
+- (NSArray<NSValue *> *)occlusionRegionsInView:(UIView *)view {
+    NSMutableArray<NSValue *> *regions = [NSMutableArray array];
     if (@available(iOS 27.1, *)) {
-        static const CGFloat kEdgeTolerance = 1.0;
-        CGRect bounds = view.bounds;
-        CGRect safe = UIEdgeInsetsInsetRect(bounds, safeArea);
         for (UIViewReservedRegion *region in [view reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind]) {
-            CGRect frame = region.frame;
-            BOOL anchored = CGRectGetMinX(frame) <= CGRectGetMinX(bounds) + kEdgeTolerance
-                || CGRectGetMinY(frame) <= CGRectGetMinY(bounds) + kEdgeTolerance
-                || CGRectGetMaxX(frame) >= CGRectGetMaxX(bounds) - kEdgeTolerance
-                || CGRectGetMaxY(frame) >= CGRectGetMaxY(bounds) - kEdgeTolerance;
-            if (!anchored) continue;
-            if (safeArea.left > 0 && CGRectGetMaxX(frame) <= CGRectGetMinX(safe)) {
-                clearance.left = MAX(clearance.left, CGRectGetMaxX(frame) - CGRectGetMinX(bounds));
-            }
-            if (safeArea.right > 0 && CGRectGetMinX(frame) >= CGRectGetMaxX(safe)) {
-                clearance.right = MAX(clearance.right, CGRectGetMaxX(bounds) - CGRectGetMinX(frame));
-            }
-            if (safeArea.top > 0 && CGRectGetMaxY(frame) <= CGRectGetMinY(safe)) {
-                clearance.top = MAX(clearance.top, CGRectGetMaxY(frame) - CGRectGetMinY(bounds));
-            }
-            if (safeArea.bottom > 0 && CGRectGetMinY(frame) >= CGRectGetMaxY(safe)) {
-                clearance.bottom = MAX(clearance.bottom, CGRectGetMaxY(bounds) - CGRectGetMinY(frame));
-            }
+            [regions addObject:[NSValue valueWithCGRect:region.frame]];
         }
     }
-    return clearance;
+    return regions;
 }
 
 - (UIEdgeInsets)calculateInsetsForLayoutMode:(BKLayoutMode)mode {
@@ -371,31 +378,15 @@
                 UIEdgeInsets safeFit = deviceMargins;
                 UIStatusBarManager *sbm = window.windowScene.statusBarManager;
                 if (sbm) safeFit.top = MAX(safeFit.top, sbm.statusBarFrame.size.height);
-                result = UIEdgeInsetsMake(
-                    MAX(kFillMinMargin, MIN(safeFit.top, margins.top / 3.0)),
-                    MAX(kFillMinMargin, MIN(safeFit.left, margins.left / 3.0)),
-                    MAX(kFillMinMargin, MIN(safeFit.bottom, margins.bottom / 3.0)),
-                    MAX(kFillMinMargin, MIN(safeFit.right, margins.right / 3.0))
-                );
-                if (view.superview) {
-                    if (rootView) {
-                        UIEdgeInsets corners = [self additionalCornerInsetsFromRootView:rootView inView:view.superview];
-                        result.top = MAX(result.top, corners.top);
-                        result.left = MAX(result.left, corners.left);
-                        result.bottom = MAX(result.bottom, corners.bottom);
-                        result.right = MAX(result.right, corners.right);
-                    }
-                    // The camera and the Dynamic Island sit in the asymmetric
-                    // margin; a third of it leaves the terminal under the island.
-                    // Folded, the outer screen is too narrow to give up the column.
-                    if (!DeviceInfo.shared.isFolded) {
-                        UIEdgeInsets hardware = [self occlusionClearanceInView:view.superview safeArea:safeFit];
-                        result.top = MAX(result.top, hardware.top);
-                        result.left = MAX(result.left, hardware.left);
-                        result.bottom = MAX(result.bottom, hardware.bottom);
-                        result.right = MAX(result.right, hardware.right);
-                    }
+                UIEdgeInsets corners = UIEdgeInsetsZero;
+                if (rootView && view.superview) {
+                    corners = [self additionalCornerInsetsFromRootView:rootView inView:view.superview];
                 }
+                result = [LayoutConstraintManager duoFillInsetsInBounds:view.superview.bounds
+                                                              safeArea:safeFit
+                                                               margins:margins
+                                                               corners:corners
+                                                               regions:[self occlusionRegionsInView:view.superview]];
                 break;
             }
             if (isExternal) {
